@@ -1,14 +1,12 @@
-from fastapi import APIRouter, Depends
+from fastapi import APIRouter
 
-from api.app.core.config import Settings, get_settings
+from api.app.dependencies import SettingsDep
 
 router = APIRouter()
 
 
 @router.get("/health")
-async def health_check(
-    settings: Settings = Depends(get_settings),
-):
+async def health_check(settings: SettingsDep):
     return {
         "status": "healthy",
         "application": settings.APP_NAME,

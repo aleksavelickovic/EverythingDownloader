@@ -1,26 +1,19 @@
-from fastapi import APIRouter, Depends
+from fastapi import APIRouter
 
-from api.app.dependencies import get_download_service
-from api.app.schemas.download import DownloadRequest, DownloadResponse
-from api.app.services.download_service import DownloadService
+from api.app.dependencies import DownloadServiceDep
+from api.app.schemas.download import DownloadRequest, ResolveResponse
 
 router = APIRouter()
 
 
 @router.get("/status")
-async def download_status(
-    service: DownloadService = Depends(get_download_service),
-):
+async def download_status(service: DownloadServiceDep):
     return await service.get_status()
 
 
-@router.post("/", response_model=DownloadResponse)
-async def create_download(
+@router.post("/resolve", response_model=ResolveResponse)
+async def resolve_media(
     request: DownloadRequest,
-    service: DownloadService = Depends(get_download_service),
-):
-    return DownloadResponse(
-        message="Download request received",
-        url=str(request.url),
-        status="pending",
-    )
+    service: DownloadServiceDep,
+) -> ResolveResponse:
+    return await service.resolve(str(request.url))

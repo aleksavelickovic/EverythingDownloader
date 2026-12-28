@@ -1,4 +1,6 @@
 import logging
+from collections.abc import AsyncIterator
+from contextlib import asynccontextmanager
 
 from fastapi import FastAPI, Request
 from fastapi.encoders import jsonable_encoder
@@ -9,16 +11,28 @@ from starlette.exceptions import HTTPException as StarletteHTTPException
 from api.app.api.router import api_router
 from api.app.core.config import get_settings
 from api.app.core.exceptions import AppException
+from api.app.dependencies import build_orchestrator
 
 settings = get_settings()
 
 logging.basicConfig(level=logging.INFO)
 logger = logging.getLogger(__name__)
 
+
+@asynccontextmanager
+async def lifespan(app: FastAPI) -> AsyncIterator[None]:
+    app.state.orchestrator = build_orchestrator()
+    try:
+        yield
+    finally:
+        await app.state.orchestrator.close()
+
+
 app = FastAPI(
     title=settings.APP_NAME,
     version=settings.APP_VERSION,
     debug=settings.DEBUG,
+    lifespan=lifespan,
 )
 
 
