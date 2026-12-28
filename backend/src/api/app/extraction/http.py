@@ -13,7 +13,9 @@ DEFAULT_HEADERS: dict[str, str] = {
     "User-Agent": DEFAULT_USER_AGENT,
     "Accept": "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
     "Accept-Language": "en-US,en;q=0.9",
-    "Accept-Encoding": "gzip, deflate, br",
+    # Accept-Encoding is intentionally omitted — httpx sets it automatically
+    # based on what it can actually decompress (brotli, gzip, deflate).
+    # Hardcoding it previously caused binary responses when brotli wasn't installed.
     "Sec-Fetch-Dest": "document",
     "Sec-Fetch-Mode": "navigate",
     "Sec-Fetch-Site": "none",

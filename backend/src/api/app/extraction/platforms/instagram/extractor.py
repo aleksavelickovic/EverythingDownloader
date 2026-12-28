@@ -20,6 +20,7 @@ class InstagramExtractor(PlatformExtractor):
         re.compile(
             r"https?://(?:www\.)?instagram\.com/(?:p|reel|reels|tv)/[A-Za-z0-9_-]+"
         ),
+        re.compile(r"https?://(?:www\.)?instagram\.com/share/[A-Za-z0-9_-]+"),
         re.compile(r"https?://(?:www\.)?instagram\.com/stories/[^/]+/\d+"),
         re.compile(r"https?://(?:www\.)?instagram\.com/[A-Za-z0-9_.]+/?(?:\?.*)?$"),
     ]
