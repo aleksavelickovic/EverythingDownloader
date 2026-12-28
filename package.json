@@ -5,6 +5,7 @@
       "sync:backend": "cd backend && uv sync",
       "test:backend": "cd backend && uv run pytest",
       "lint:backend": "cd backend && uv run ruff check src",
-      "format:backend": "cd backend && uv run ruff format src"
+      "format:backend": "cd backend && uv run ruff format src",
+      "smoke:backend": "bash scripts/smoke-test.sh"
     }
   }
