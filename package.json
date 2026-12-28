@@ -6,6 +6,11 @@
       "test:backend": "cd backend && uv run pytest",
       "lint:backend": "cd backend && uv run ruff check src",
       "format:backend": "cd backend && uv run ruff format src",
-      "smoke:backend": "bash scripts/smoke-test.sh"
+      "smoke:backend": "bash scripts/smoke-test.sh",
+      "sync:frontend": "cd frontend && npm install",
+      "dev:frontend": "cd frontend && npm run dev",
+      "build:frontend": "cd frontend && npm run build",
+      "start:frontend": "cd frontend && npm run start",
+      "lint:frontend": "cd frontend && npm run lint"
     }
   }
