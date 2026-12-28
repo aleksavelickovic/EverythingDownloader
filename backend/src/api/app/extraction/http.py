@@ -78,6 +78,29 @@ class HttpClient:
 
         return str(response.url)
 
+    async def open_stream(
+        self,
+        url: str,
+        *,
+        headers: dict[str, str] | None = None,
+    ) -> httpx.Response:
+        """Send a streaming GET; caller is responsible for closing the response.
+
+        Unlike ``get()``, this does NOT read the body — the response object
+        must be consumed via ``aiter_bytes()`` and then closed.
+        """
+
+        try:
+            response = await self._client.send(
+                self._client.build_request("GET", url, headers=headers),
+                stream=True,
+            )
+        except httpx.HTTPError as exc:
+            raise NetworkError(f"stream {url} failed: {exc}", cause=exc) from exc
+
+        self._raise_for_status(response)
+        return response
+
     async def close(self) -> None:
         await self._client.aclose()
 
