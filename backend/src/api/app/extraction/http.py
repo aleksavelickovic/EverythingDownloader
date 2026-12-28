@@ -13,7 +13,9 @@ DEFAULT_HEADERS: dict[str, str] = {
     "User-Agent": DEFAULT_USER_AGENT,
     "Accept": "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
     "Accept-Language": "en-US,en;q=0.9",
-    "Accept-Encoding": "gzip, deflate, br",
+    # Accept-Encoding is intentionally omitted — httpx sets it automatically
+    # based on what it can actually decompress (brotli, gzip, deflate).
+    # Hardcoding it previously caused binary responses when brotli wasn't installed.
     "Sec-Fetch-Dest": "document",
     "Sec-Fetch-Mode": "navigate",
     "Sec-Fetch-Site": "none",
@@ -77,6 +79,29 @@ class HttpClient:
             raise NetworkError(f"HEAD {url} failed: {exc}", cause=exc) from exc
 
         return str(response.url)
+
+    async def open_stream(
+        self,
+        url: str,
+        *,
+        headers: dict[str, str] | None = None,
+    ) -> httpx.Response:
+        """Send a streaming GET; caller is responsible for closing the response.
+
+        Unlike ``get()``, this does NOT read the body — the response object
+        must be consumed via ``aiter_bytes()`` and then closed.
+        """
+
+        try:
+            response = await self._client.send(
+                self._client.build_request("GET", url, headers=headers),
+                stream=True,
+            )
+        except httpx.HTTPError as exc:
+            raise NetworkError(f"stream {url} failed: {exc}", cause=exc) from exc
+
+        self._raise_for_status(response)
+        return response
 
     async def close(self) -> None:
         await self._client.aclose()

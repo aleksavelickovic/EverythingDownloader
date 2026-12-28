@@ -12,6 +12,7 @@ from api.app.extraction import (
 )
 from api.app.extraction.platforms import InstagramExtractor, TikTokExtractor
 from api.app.services.download_service import DownloadService
+from api.app.services.stream_service import StreamService
 
 
 def build_orchestrator() -> ExtractionOrchestrator:
@@ -50,3 +51,10 @@ def get_download_service(
 
 
 DownloadServiceDep = Annotated[DownloadService, Depends(get_download_service)]
+
+
+def get_stream_service(orchestrator: OrchestratorDep) -> StreamService:
+    return StreamService(http=orchestrator.http)
+
+
+StreamServiceDep = Annotated[StreamService, Depends(get_stream_service)]
