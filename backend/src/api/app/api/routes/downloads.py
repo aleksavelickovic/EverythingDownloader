@@ -2,7 +2,11 @@ from fastapi import APIRouter, Request
 from fastapi.responses import Response, StreamingResponse
 
 from api.app.dependencies import DownloadServiceDep, StreamServiceDep
-from api.app.schemas.download import DownloadRequest, ResolveResponse
+from api.app.schemas.download import (
+    DownloadRequest,
+    ProfileRequest,
+    ResolveResponse,
+)
 
 router = APIRouter()
 
@@ -18,6 +22,26 @@ async def resolve_media(
     service: DownloadServiceDep,
 ) -> ResolveResponse:
     return await service.resolve(str(request.url))
+
+
+@router.post("/profile", response_model=ResolveResponse)
+async def resolve_profile(
+    request: ProfileRequest,
+    service: DownloadServiceDep,
+) -> ResolveResponse:
+    """Resolve a profile picture (and stories, when public).
+
+    Accepts either a profile/stories URL or a ``username`` + ``platform``
+    pair. The response has the same shape as ``/resolve``, so the client
+    can render both in one UI.
+    """
+
+    return await service.resolve_profile(
+        url=str(request.url) if request.url else None,
+        username=request.username,
+        platform=request.platform,
+        include_stories=request.include_stories,
+    )
 
 
 @router.get(

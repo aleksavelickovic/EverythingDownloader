@@ -3,6 +3,7 @@ from __future__ import annotations
 import json
 import re
 from typing import Any
+from xml.etree import ElementTree as ET
 
 from api.app.extraction._json_search import first_url, first_value, iter_values
 from api.app.extraction.errors import ParseError
@@ -25,8 +26,9 @@ _JSON_SCRIPT = re.compile(
     re.IGNORECASE | re.DOTALL,
 )
 
-_VIDEO_KEYS = ("video_url", "playback_url", "video_dash_manifest")
+_VIDEO_KEYS = ("video_url", "playback_url")
 _VIDEO_VERSIONS_KEYS = ("video_versions",)
+_VIDEO_DASH_KEYS = ("video_dash_manifest",)
 _IMAGE_KEYS = ("display_url", "image_url", "src")
 _IMAGE_VERSIONS_KEYS = ("image_versions2", "display_resources", "candidates")
 _CAROUSEL_KEYS = ("carousel_media", "edge_sidecar_to_children")
@@ -81,26 +83,50 @@ def _iter_json_blobs(html_text: str) -> list[Any]:
 
 
 def _find_items(blobs: list[Any]) -> list[MediaItem]:
-    seen_media_ids: set[str] = set()
-    items: list[MediaItem] = []
+    """Return the media items for the primary post on the page.
 
+    Carousel-first: if any blob contains a ``carousel_media`` /
+    ``edge_sidecar_to_children`` array, we take *those* exclusively. That
+    stops us from accidentally pulling in the "more from this account"
+    thumbnails that Instagram inlines on a post page.
+
+    Falls back to scanning the tree for any media-looking node (single
+    post, reel, TV) when no carousel is present.
+    """
+
+    # Pass 1 — carousel children.
+    carousel_items: list[MediaItem] = []
+    carousel_seen: set[str] = set()
     for blob in blobs:
-        # 1) carousel entries first (so order is preserved)
         for carousel in iter_values(blob, _CAROUSEL_KEYS):
             for entry in _as_list(carousel):
                 item = _node_to_item(entry)
-                if item and item.media_id not in seen_media_ids:
-                    items.append(item)
-                    seen_media_ids.add(item.media_id)
+                if item and item.media_id not in carousel_seen:
+                    carousel_items.append(item)
+                    carousel_seen.add(item.media_id)
+        if carousel_items:
+            # Prefer the first blob that has a carousel — later blobs may
+            # describe sibling posts and would distort the order.
+            return carousel_items
 
-        # 2) any node that itself looks like a media object
+    # Pass 2 — single-item fallback: pick the *best* media node available,
+    # i.e. the one with the highest-resolution formats. This avoids
+    # accidentally returning a thumbnail of a related post as the primary.
+    best_item: MediaItem | None = None
+    best_score = -1
+    seen: set[str] = set()
+    for blob in blobs:
         for candidate in _iter_media_nodes(blob):
             item = _node_to_item(candidate)
-            if item and item.media_id not in seen_media_ids:
-                items.append(item)
-                seen_media_ids.add(item.media_id)
+            if item is None or item.media_id in seen:
+                continue
+            seen.add(item.media_id)
+            score = _format_score(item.formats[0])
+            if score > best_score:
+                best_score = score
+                best_item = item
 
-    return items
+    return [best_item] if best_item is not None else []
 
 
 def _iter_media_nodes(blob: Any) -> list[dict[str, Any]]:
@@ -149,34 +175,44 @@ def _node_to_item(node: Any) -> MediaItem | None:
     for versions in iter_values(node, _VIDEO_VERSIONS_KEYS):
         for v in _as_list(versions):
             if isinstance(v, dict) and v.get("url"):
+                width = _as_int(v.get("width"))
+                height = _as_int(v.get("height"))
                 formats.append(
                     MediaFormat(
                         url=v["url"],
                         kind="video",
                         ext=_ext(v["url"], fallback="mp4"),
-                        width=v.get("width"),
-                        height=v.get("height"),
-                        quality_label=v.get("type") and f"type-{v['type']}",
+                        width=width,
+                        height=height,
+                        bitrate=_as_int(v.get("bandwidth")),
+                        quality_label=_quality_label(width, height, fallback=_version_label(v)),
                     ),
                 )
+
+    # DASH manifest exposes higher-resolution renditions (up to 1080p) that
+    # don't appear in ``video_versions``. We parse the XML and surface each
+    # ``<Representation>`` as a MediaFormat.
+    for manifest in iter_values(node, _VIDEO_DASH_KEYS):
+        if isinstance(manifest, str) and manifest.lstrip().startswith("<"):
+            formats.extend(_parse_dash_manifest(manifest))
 
     if not formats:
         video_url = first_url(node, _VIDEO_KEYS)
         if video_url:
             formats.append(
                 MediaFormat(
-                    url=video_url, kind="video", ext=_ext(video_url, fallback="mp4")
+                    url=video_url,
+                    kind="video",
+                    ext=_ext(video_url, fallback="mp4"),
                 ),
             )
 
     if not formats:
         # Fall back to best image.
-        for versions in iter_values(node, _IMAGE_VERSIONS_KEYS):
-            best = _best_image(versions)
-            if best is not None:
-                formats.append(best)
-                break
-        if not formats:
+        best_image = _best_image_format(node)
+        if best_image is not None:
+            formats.append(best_image)
+        else:
             image_url = first_url(node, _IMAGE_KEYS)
             if image_url:
                 formats.append(
@@ -192,9 +228,25 @@ def _node_to_item(node: Any) -> MediaItem | None:
     if not formats:
         return None
 
+    # Highest resolution first — the UI picks the first by default and the
+    # suggested filename reflects the quality label on it.
+    formats.sort(key=_format_score, reverse=True)
+    formats = _dedupe_formats(formats)
+
     kind: MediaKind = formats[0].kind
     thumbnail = first_url(node, _IMAGE_KEYS)
     return MediaItem(media_id=media_id, kind=kind, formats=formats, thumbnail=thumbnail)
+
+
+def _best_image_format(node: dict[str, Any]) -> MediaFormat | None:
+    best: MediaFormat | None = None
+    for versions in iter_values(node, _IMAGE_VERSIONS_KEYS):
+        candidate = _best_image(versions)
+        if candidate is None:
+            continue
+        if best is None or _format_score(candidate) > _format_score(best):
+            best = candidate
+    return best
 
 
 def _best_image(versions: Any) -> MediaFormat | None:
@@ -213,15 +265,66 @@ def _best_image(versions: Any) -> MediaFormat | None:
         candidates,
         key=lambda c: (c.get("width") or 0) * (c.get("height") or 0),
     )
+    width = _as_int(best.get("width"))
+    height = _as_int(best.get("height"))
     return MediaFormat(
         url=best["url"],
         kind="image",
         ext=_ext(best["url"], fallback="jpg"),
-        width=best.get("width"),
-        height=best.get("height"),
+        width=width,
+        height=height,
         has_audio=False,
         has_video=False,
+        quality_label=_quality_label(width, height, fallback=None),
     )
+
+
+_DASH_NS = {"mpd": "urn:mpeg:dash:schema:mpd:2011"}
+
+
+def _parse_dash_manifest(manifest: str) -> list[MediaFormat]:
+    """Return every ``<Representation>`` in a DASH manifest as a MediaFormat.
+
+    Instagram's manifest embeds direct MP4/BaseURL links for video and
+    audio. We surface each video track separately (one MediaFormat per
+    rendition) so the UI can offer the full ladder — 480p, 720p, 1080p —
+    rather than only the one baked into ``video_versions``.
+    """
+
+    formats: list[MediaFormat] = []
+    try:
+        root = ET.fromstring(manifest)
+    except ET.ParseError:
+        return formats
+
+    for adaptation in root.iter("{urn:mpeg:dash:schema:mpd:2011}AdaptationSet"):
+        mime = (adaptation.get("mimeType") or "").lower()
+        if "video" not in mime:
+            continue
+        for repr_el in adaptation.iter("{urn:mpeg:dash:schema:mpd:2011}Representation"):
+            base = repr_el.find("{urn:mpeg:dash:schema:mpd:2011}BaseURL")
+            if base is None or not (base.text and base.text.startswith(("http://", "https://"))):
+                continue
+            width = _as_int(repr_el.get("width"))
+            height = _as_int(repr_el.get("height"))
+            bitrate = _as_int(repr_el.get("bandwidth"))
+            formats.append(
+                MediaFormat(
+                    url=base.text.strip(),
+                    kind="video",
+                    ext=_ext(base.text.strip(), fallback="mp4"),
+                    width=width,
+                    height=height,
+                    bitrate=bitrate,
+                    # DASH tracks are video-only (audio is a separate track),
+                    # but they still download cleanly for most users and we
+                    # don't have a sensible way to mux without ffmpeg here.
+                    has_audio=False,
+                    has_video=True,
+                    quality_label=_quality_label(width, height, fallback="dash"),
+                ),
+            )
+    return formats
 
 
 def _find_caption(blobs: list[Any]) -> str | None:
@@ -272,3 +375,45 @@ def _ext(url: str, *, fallback: str) -> str:
         if candidate:
             return candidate
     return fallback
+
+
+def _as_int(value: Any) -> int | None:
+    try:
+        return int(value) if value is not None else None
+    except (TypeError, ValueError):
+        return None
+
+
+def _format_score(fmt: MediaFormat) -> int:
+    area = (fmt.width or 0) * (fmt.height or 0)
+    if area:
+        return area
+    # Fall back to bitrate when dimensions are missing; keeps DASH tracks
+    # ordered sensibly even if the manifest didn't declare width/height.
+    return fmt.bitrate or 0
+
+
+def _dedupe_formats(formats: list[MediaFormat]) -> list[MediaFormat]:
+    seen: set[str] = set()
+    out: list[MediaFormat] = []
+    for fmt in formats:
+        if fmt.url in seen:
+            continue
+        seen.add(fmt.url)
+        out.append(fmt)
+    return out
+
+
+def _quality_label(
+    width: int | None, height: int | None, *, fallback: str | None
+) -> str | None:
+    if height:
+        return f"{height}p"
+    if width:
+        return f"w{width}"
+    return fallback
+
+
+def _version_label(v: dict[str, Any]) -> str | None:
+    t = v.get("type")
+    return f"type-{t}" if t is not None else None

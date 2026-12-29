@@ -40,7 +40,7 @@ const HINTS: Record<string, string> = {
   NOT_SUPPORTED:
     "This URL does not match any registered platform. Only Instagram and TikTok are supported right now.",
   AUTH_REQUIRED:
-    "The content is private or hidden behind a login. The extractor can't reach it without credentials.",
+    "The content is private or hidden behind a login. Instagram stories in particular only work for public accounts whose stories render in the anonymous page markup.",
   NOT_FOUND: "The post may have been deleted or made private.",
   BLOCKED:
     "The platform refused the request (rate-limit or anti-bot). Try again shortly.",

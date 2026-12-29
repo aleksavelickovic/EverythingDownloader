@@ -3,6 +3,7 @@
 // OpenAPI is the source of truth if these drift.
 
 export type MediaKind = "video" | "image" | "audio";
+export type Platform = "instagram" | "tiktok";
 
 export interface FormatResponse {
   url: string;

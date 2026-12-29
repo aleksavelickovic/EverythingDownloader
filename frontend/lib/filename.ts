@@ -20,8 +20,15 @@ export function suggestedFilename(
 
   // media_id can be noisy (e.g. "POLARIS_4062113222308819476") but is still
   // better than nothing when there are multiple items.
-  if (resolve.items.length > 1) parts.push(`item${itemIndex + 1}`);
-  else if (item.media_id) parts.push(shortId(item.media_id));
+  if (item.media_id.startsWith("pfp:")) {
+    parts.push("profile_picture");
+  } else if (item.media_id.startsWith("story:")) {
+    parts.push(`story_${itemIndex + 1}`);
+  } else if (resolve.items.length > 1) {
+    parts.push(`item${itemIndex + 1}`);
+  } else if (item.media_id) {
+    parts.push(shortId(item.media_id));
+  }
 
   if (format.quality_label && !isNoisyQuality(format.quality_label)) {
     parts.push(format.quality_label);
