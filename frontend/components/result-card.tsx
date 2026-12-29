@@ -8,7 +8,19 @@ interface Props {
   result: ResolveResponse;
 }
 
+interface ClassifiedItem {
+  item: MediaItemResponse;
+  kind: "profile_picture" | "story" | "carousel" | "single";
+  storyIndex?: number;
+  storyTotal?: number;
+  carouselIndex?: number;
+  carouselTotal?: number;
+}
+
 export function ResultCard({ result }: Props) {
+  const classified = classifyItems(result.items);
+  const useGrid = classified.length > 1;
+
   return (
     <section className="w-full rounded-2xl border border-[color:var(--color-border)] bg-[color:var(--color-surface-2)]/80 p-5 shadow-2xl backdrop-blur">
       <header className="mb-4 flex flex-wrap items-baseline gap-x-3 gap-y-1">
@@ -17,6 +29,11 @@ export function ResultCard({ result }: Props) {
         </span>
         {result.author && (
           <span className="text-sm text-slate-300">@{result.author}</span>
+        )}
+        {classified.length > 1 && (
+          <span className="text-xs text-slate-500">
+            {classified.length} items
+          </span>
         )}
         {result.strategy && (
           <span className="ml-auto text-xs text-slate-500">
@@ -36,13 +53,18 @@ export function ResultCard({ result }: Props) {
         </p>
       )}
 
-      <div className="space-y-4">
-        {result.items.map((item, index) => (
-          <ItemRow
-            key={`${item.media_id}-${index}`}
+      <div
+        className={
+          useGrid
+            ? "grid gap-4 sm:grid-cols-2"
+            : "space-y-4"
+        }
+      >
+        {classified.map((entry, index) => (
+          <ItemCard
+            key={`${entry.item.media_id}-${index}`}
+            entry={entry}
             index={index}
-            total={result.items.length}
-            item={item}
             result={result}
           />
         ))}
@@ -51,20 +73,21 @@ export function ResultCard({ result }: Props) {
   );
 }
 
-function ItemRow({
-  item,
-  result,
+function ItemCard({
+  entry,
   index,
-  total,
+  result,
 }: {
-  item: MediaItemResponse;
-  result: ResolveResponse;
+  entry: ClassifiedItem;
   index: number;
-  total: number;
+  result: ResolveResponse;
 }) {
+  const { item } = entry;
+  const badge = describeBadge(entry);
+
   return (
-    <div className="flex flex-col gap-4 rounded-xl border border-[color:var(--color-border)] bg-black/30 p-4 sm:flex-row">
-      <div className="h-32 w-32 shrink-0 overflow-hidden rounded-lg border border-[color:var(--color-border)] bg-black">
+    <div className="flex min-w-0 flex-col gap-3 rounded-xl border border-[color:var(--color-border)] bg-black/30 p-4">
+      <div className="aspect-square w-full overflow-hidden rounded-lg border border-[color:var(--color-border)] bg-black">
         {item.thumbnail ? (
           /* eslint-disable-next-line @next/next/no-img-element */
           <img
@@ -80,14 +103,14 @@ function ItemRow({
         )}
       </div>
 
-      <div className="min-w-0 flex-1">
-        <div className="mb-2 flex items-center gap-2 text-xs text-slate-400">
+      <div className="flex min-w-0 flex-col gap-2">
+        <div className="flex flex-wrap items-center gap-2 text-xs text-slate-400">
           <span className="rounded bg-white/5 px-1.5 py-0.5 font-mono">
             {item.kind}
           </span>
-          {total > 1 && (
-            <span>
-              item {index + 1} of {total}
+          {badge && (
+            <span className="rounded bg-[color:var(--color-accent)]/15 px-1.5 py-0.5 text-[color:var(--color-accent-hover)]">
+              {badge}
             </span>
           )}
           {item.duration != null && (
@@ -100,6 +123,7 @@ function ItemRow({
               key={`${fmt.url}-${i}`}
               format={fmt}
               filename={suggestedFilename(result, item, fmt, index)}
+              primary={i === 0}
             />
           ))}
         </div>
@@ -111,16 +135,23 @@ function ItemRow({
 function DownloadButton({
   format,
   filename,
+  primary,
 }: {
   format: FormatResponse;
   filename: string;
+  primary: boolean;
 }) {
   const label = formatLabel(format);
+  const base =
+    "inline-flex items-center gap-2 rounded-lg px-3 py-2 text-sm font-medium transition";
+  const styles = primary
+    ? "bg-[color:var(--color-accent)]/80 text-white hover:bg-[color:var(--color-accent)]"
+    : "border border-[color:var(--color-border)] bg-white/5 text-white hover:border-[color:var(--color-accent)] hover:bg-[color:var(--color-accent)]/20";
   return (
     <a
       href={buildStreamUrl(format.url, filename)}
       download={filename}
-      className="inline-flex items-center gap-2 rounded-lg border border-[color:var(--color-border)] bg-white/5 px-3 py-2 text-sm font-medium text-white transition hover:border-[color:var(--color-accent)] hover:bg-[color:var(--color-accent)]/20"
+      className={`${base} ${styles}`}
     >
       <DownloadIcon />
       <span>{label}</span>
@@ -128,9 +159,59 @@ function DownloadButton({
   );
 }
 
+function classifyItems(items: MediaItemResponse[]): ClassifiedItem[] {
+  const stories = items.filter((i) => i.media_id.startsWith("story:"));
+  const profiles = items.filter((i) => i.media_id.startsWith("pfp:"));
+  const other = items.filter(
+    (i) => !i.media_id.startsWith("story:") && !i.media_id.startsWith("pfp:"),
+  );
+
+  // Carousels manifest as multiple non-profile, non-story items.
+  const isCarousel = other.length > 1 && profiles.length === 0 && stories.length === 0;
+
+  const out: ClassifiedItem[] = [];
+  for (const item of items) {
+    if (item.media_id.startsWith("pfp:")) {
+      out.push({ item, kind: "profile_picture" });
+    } else if (item.media_id.startsWith("story:")) {
+      const idx = stories.indexOf(item);
+      out.push({
+        item,
+        kind: "story",
+        storyIndex: idx,
+        storyTotal: stories.length,
+      });
+    } else if (isCarousel) {
+      const idx = other.indexOf(item);
+      out.push({
+        item,
+        kind: "carousel",
+        carouselIndex: idx,
+        carouselTotal: other.length,
+      });
+    } else {
+      out.push({ item, kind: "single" });
+    }
+  }
+  return out;
+}
+
+function describeBadge(entry: ClassifiedItem): string | null {
+  switch (entry.kind) {
+    case "profile_picture":
+      return "profile picture";
+    case "story":
+      return `story ${(entry.storyIndex ?? 0) + 1} of ${entry.storyTotal}`;
+    case "carousel":
+      return `item ${(entry.carouselIndex ?? 0) + 1} of ${entry.carouselTotal}`;
+    default:
+      return null;
+  }
+}
+
 function formatLabel(fmt: FormatResponse): string {
   const bits: string[] = [];
-  if (fmt.quality_label && fmt.quality_label !== "adaptive") {
+  if (fmt.quality_label && !isNoisyQuality(fmt.quality_label)) {
     bits.push(fmt.quality_label.replace(/_/g, " "));
   } else if (fmt.width && fmt.height) {
     bits.push(`${fmt.width}×${fmt.height}`);
@@ -140,6 +221,10 @@ function formatLabel(fmt: FormatResponse): string {
   bits.push(`.${fmt.ext}`);
   if (fmt.filesize) bits.push(formatBytes(fmt.filesize));
   return bits.join(" · ");
+}
+
+function isNoisyQuality(q: string): boolean {
+  return /^type-\d+$/.test(q) || q === "adaptive";
 }
 
 function formatBytes(bytes: number): string {

@@ -44,16 +44,29 @@ class PlatformExtractor(ABC):
         """Return True if this extractor should handle ``url``."""
 
     async def extract(self, ctx: ExtractionContext) -> ExtractionResult:
-        if not self.strategies:
+        return await self._run_strategies(self.strategies, ctx)
+
+    async def _run_strategies(
+        self,
+        strategies: list[ExtractionStrategy],
+        ctx: ExtractionContext,
+    ) -> ExtractionResult:
+        """Walk ``strategies`` in order, returning the first successful result.
+
+        Exposed so subclasses can pick a different chain per URL kind (e.g.
+        profile vs. post vs. story) without duplicating the fallback logic.
+        """
+
+        if not strategies:
             raise NotSupportedError(
                 f"No strategies registered for platform '{self.platform}'",
             )
 
         last: ExtractionError | None = None
-        for strategy in self.strategies:
+        for strategy in strategies:
             try:
                 result = await strategy.extract(ctx)
-            except AuthRequiredError, NotFoundError:
+            except (AuthRequiredError, NotFoundError):
                 # Terminal: trying another strategy won't help.
                 raise
             except ExtractionError as exc:

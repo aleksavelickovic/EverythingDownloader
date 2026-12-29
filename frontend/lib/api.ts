@@ -1,4 +1,4 @@
-import type { ApiErrorEnvelope, ResolveResponse } from "./types";
+import type { ApiErrorEnvelope, Platform, ResolveResponse } from "./types";
 
 const API_BASE =
   process.env.NEXT_PUBLIC_API_BASE ?? "http://127.0.0.1:8000/api/v1";
@@ -21,10 +21,36 @@ export class ApiError extends Error {
  * human-readable text.
  */
 export async function resolveMedia(url: string): Promise<ResolveResponse> {
-  const response = await fetch(`${API_BASE}/downloads/resolve`, {
+  return postJson<ResolveResponse>(`${API_BASE}/downloads/resolve`, { url });
+}
+
+export interface ProfileRequestInput {
+  url?: string;
+  username?: string;
+  platform?: Platform;
+  includeStories?: boolean;
+}
+
+/**
+ * Call POST /downloads/profile — resolves profile picture (and stories
+ * when public) for either a URL or a {username, platform} pair.
+ */
+export async function resolveProfile(
+  input: ProfileRequestInput,
+): Promise<ResolveResponse> {
+  const body: Record<string, unknown> = {};
+  if (input.url) body.url = input.url;
+  if (input.username) body.username = input.username;
+  if (input.platform) body.platform = input.platform;
+  if (input.includeStories != null) body.include_stories = input.includeStories;
+  return postJson<ResolveResponse>(`${API_BASE}/downloads/profile`, body);
+}
+
+async function postJson<T>(url: string, body: unknown): Promise<T> {
+  const response = await fetch(url, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ url }),
+    body: JSON.stringify(body),
   });
 
   if (!response.ok) {
@@ -40,7 +66,7 @@ export async function resolveMedia(url: string): Promise<ResolveResponse> {
     throw new ApiError(code, message, response.status);
   }
 
-  return (await response.json()) as ResolveResponse;
+  return (await response.json()) as T;
 }
 
 /**

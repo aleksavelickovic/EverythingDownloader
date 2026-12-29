@@ -20,8 +20,11 @@ _ALLOWED_CDN_SUFFIXES: frozenset[str] = frozenset(
         ".fbcdn.net",
         ".tiktokcdn.com",
         ".tiktokcdn-eu.com",
+        ".tiktokcdn-us.com",
         ".tiktokv.com",
         ".tiktokv-eu.com",
+        ".tiktokv-us.com",
+        ".bytedance.net",
     }
 )
 
